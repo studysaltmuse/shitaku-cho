@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f4efe3">
-<meta name="description" content="旅行・キャンプ・登山・出張の持ち物を、必需品の警告と荷物の重さつきで支度する帖。">
+<meta name="description" content="旅行・キャンプ・登山・出張の持ち物を、必需品の警告と荷物の重さつきで支度する帖。自分の一覧を型紙として保存できます。">
 <title>支度帖 — 忘れ物ゼロの持ち物チェック</title>
 <script>try{var t=localStorage.getItem("shitaku-theme");if(t==="dark")document.documentElement.dataset.theme="dark"}catch(e){}</script>
 <style>
@@ -57,6 +57,19 @@ h2:first-of-type{margin-top:4px}
 @media(max-width:620px){.add{grid-template-columns:1fr 1fr}.add .wide{grid-column:1/-1}}
 .add input,.add select{min-height:44px;padding:.45em .7em;border:1px solid var(--outline);border-radius:10px;background:var(--surface);width:100%}
 .empty{color:var(--muted);text-align:center;padding:28px 8px}
+.saveTpl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
+.saveTpl input{min-height:44px;padding:.45em .7em;border:1px solid var(--outline);border-radius:10px;background:var(--surface);flex:1;min-width:180px}
+.saveTpl .note{color:var(--muted);font-size:.85rem}
+.templates .delTpl{min-width:44px;padding:.2em .4em;color:var(--muted)}
+.wbreak{text-align:left;margin:12px 0}
+.wbreak h3{font-size:.85rem;margin:0 0 6px;color:var(--muted);font-weight:700}
+.wrow{display:grid;grid-template-columns:5.2em 1fr auto;gap:8px;align-items:center;font-size:.82rem;margin:3px 0}
+.wbar{height:10px;background:var(--surface2);border-radius:5px;overflow:hidden}
+.wbar i{display:block;height:100%;background:var(--primary);border-radius:5px}
+.wrow .wv{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.addOpts{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.addOpts label{display:flex;gap:6px;align-items:center;min-height:44px;cursor:pointer}
+.addOpts input[type="checkbox"]{width:22px;height:22px;accent-color:var(--primary)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);background:var(--ink);color:var(--bg);padding:.7em 1.2em;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:92vw;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -72,6 +85,11 @@ footer{color:var(--muted);font-size:.88rem;margin-top:28px}
 </header>
 
 <nav class="templates" id="templates" aria-label="支度の型紙"></nav>
+<div class="saveTpl">
+<input id="tplName" type="text" maxlength="20" placeholder="型紙の名前（例: 実家帰省）" aria-label="保存する型紙の名前">
+<button id="saveTpl" type="button">いまの一覧を型紙に保存</button>
+<span class="note" id="tplNote"></span>
+</div>
 
 <div class="grid">
 <section class="card stamp" aria-label="支度の進み具合">
@@ -83,6 +101,7 @@ footer{color:var(--muted);font-size:.88rem;margin-top:28px}
 <div><dt>残り</dt><dd id="left">0 点</dd></div>
 <div><dt>完了した支度</dt><dd id="trips">0 回</dd></div>
 </dl>
+<div class="wbreak" id="wBreak" aria-label="分類ごとの重さの内訳"></div>
 <p class="warn" id="warn" role="status"></p>
 <p class="rank">支度係の位: <b id="rank">見習い</b><br><span id="rankNext"></span></p>
 <button class="primary" id="complete" type="button" disabled>支度完了を刻む</button>
@@ -104,6 +123,10 @@ footer{color:var(--muted);font-size:.88rem;margin-top:28px}
 <input id="newWeight" type="number" min="0" max="20000" step="10" placeholder="重さ g" aria-label="重さ（グラム）">
 <button class="primary" type="submit">足す</button>
 </form>
+<div class="addOpts">
+<label><input type="checkbox" id="newEssential"> 必需品にする</label>
+<label><input type="checkbox" id="newPerDay"> 日数ぶん用意する</label>
+</div>
 </section>
 </div>
 <footer>重さは目安です。印と記録はこのブラウザに保存されます。Museの工房の作品です。</footer>
@@ -147,9 +170,45 @@ const KEY="shitaku-cho-v1";
 let seq=0;
 const uid=()=>"i"+(++seq)+"-"+Date.now().toString(36);
 function fromTemplate(name){return TEMPLATES[name].map(a=>({id:uid(),name:a[0],cat:a[1],essential:!!a[2],weight:a[3],perDay:!!a[4],done:false}))}
-let state={template:"旅行",days:1,items:fromTemplate("旅行"),trips:0,lastDone:""};
+let state={template:"旅行",days:1,items:fromTemplate("旅行"),trips:0,lastDone:"",customs:[]};
+/*PURE-START*/
 function validItem(it){return it&&typeof it.id==="string"&&typeof it.name==="string"&&it.name.trim()&&CATS.includes(it.cat)&&typeof it.essential==="boolean"&&Number.isFinite(it.weight)&&it.weight>=0&&it.weight<=50000&&typeof it.perDay==="boolean"&&typeof it.done==="boolean"}
-function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(!s||!TEMPLATES[s.template]||!Array.isArray(s.items)||!s.items.every(validItem)||!Number.isInteger(s.days)||s.days<1||s.days>30||!Number.isInteger(s.trips)||s.trips<0)return;state={template:s.template,days:s.days,items:s.items,trips:s.trips,lastDone:typeof s.lastDone==="string"?s.lastDone:""}}catch(e){}}
+function validTplItem(it){return it&&typeof it.name==="string"&&it.name.trim()&&it.name.length<=40&&CATS.includes(it.cat)&&typeof it.essential==="boolean"&&Number.isFinite(it.weight)&&it.weight>=0&&it.weight<=50000&&typeof it.perDay==="boolean"}
+function sanitizeCustoms(v){
+ if(!Array.isArray(v))return[];
+ const seen=new Set(),out=[];
+ for(const c of v){
+  if(!c||typeof c.name!=="string")continue;
+  const name=c.name.trim();
+  if(!name||name.length>20||TEMPLATES[name]||seen.has(name))continue;
+  if(!Array.isArray(c.items)||!c.items.length||c.items.length>80||!c.items.every(validTplItem))continue;
+  seen.add(name);
+  out.push({name,items:c.items.map(i=>({name:i.name.trim(),cat:i.cat,essential:i.essential,weight:Math.round(i.weight),perDay:i.perDay}))});
+  if(out.length>=8)break;
+ }
+ return out;
+}
+function weightByCat(items,days){
+ const m={};for(const c of CATS)m[c]=0;
+ for(const i of items)m[i.cat]+=i.weight*(i.perDay?days:1);
+ return m;
+}
+function sameList(items,src){
+ if(items.length!==src.length)return false;
+ return items.every((i,k)=>{const a=src[k];
+  return i.name===a.name&&i.cat===a.cat&&i.essential===!!a.essential&&i.weight===a.weight&&i.perDay===!!a.perDay});
+}
+/*PURE-END*/
+function sourceItems(name){
+ if(TEMPLATES[name])return TEMPLATES[name].map(a=>({name:a[0],cat:a[1],essential:!!a[2],weight:a[3],perDay:!!a[4]}));
+ const c=state.customs.find(x=>x.name===name);
+ return c?c.items:null;
+}
+function fromSource(name){const src=sourceItems(name);return src?src.map(a=>({id:uid(),...a,done:false})):[]}
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(!s||!Array.isArray(s.items)||!s.items.every(validItem)||!Number.isInteger(s.days)||s.days<1||s.days>30||!Number.isInteger(s.trips)||s.trips<0)return;
+ const customs=sanitizeCustoms(s.customs);
+ const tpl=(TEMPLATES[s.template]||customs.some(c=>c.name===s.template))?s.template:"旅行";
+ state={template:tpl,days:s.days,items:s.items,trips:s.trips,lastDone:typeof s.lastDone==="string"?s.lastDone:"",customs}}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state));return true}catch(e){toast("保存できませんでした。ブラウザの空き容量を確認してください");return false}}
 const $=id=>document.getElementById(id);
 let toastTimer=0;
@@ -160,14 +219,28 @@ function rankFor(n){let cur=RANKS[0],next=null;for(const r of RANKS){if(n>=r[0])
 
 function render(){
  const tpl=$("templates");tpl.innerHTML="";
- for(const name of Object.keys(TEMPLATES)){
-  const b=document.createElement("button");b.type="button";b.textContent=name;
+ const names=[...Object.keys(TEMPLATES),...state.customs.map(c=>c.name)];
+ for(const name of names){
+  const b=document.createElement("button");b.type="button";
+  b.textContent=(TEMPLATES[name]?"":"★ ")+name;
   b.setAttribute("aria-pressed",String(name===state.template));
   b.onclick=()=>{if(name===state.template)return;
-   if(state.items.some(i=>i.done)&&!confirm("型紙を変えると、いまの印は消えます。よろしいですか？"))return;
-   state.template=name;state.items=fromTemplate(name);save();render();toast(name+"の型紙に変えました")};
+   const src=sourceItems(state.template);
+   const dirty=state.items.some(i=>i.done)||!src||!sameList(state.items,src);
+   if(dirty&&!confirm("型紙を変えると、いまの一覧と印は消えます。残したい場合は先に「型紙に保存」してください。よろしいですか？"))return;
+   state.template=name;state.items=fromSource(name);save();render();toast(name+"の型紙に変えました")};
   tpl.appendChild(b);
+  if(!TEMPLATES[name]){
+   const d=document.createElement("button");d.type="button";d.className="delTpl";d.textContent="✕";
+   d.setAttribute("aria-label","自作の型紙「"+name+"」を消す");
+   d.onclick=()=>{if(!confirm("自作の型紙「"+name+"」を消しますか？"))return;
+    state.customs=state.customs.filter(c=>c.name!==name);
+    if(state.template===name)state.template="旅行";
+    save();render();toast("型紙「"+name+"」を消しました")};
+   tpl.appendChild(d);
+  }
  }
+ $("tplNote").textContent=state.customs.length?"自作の型紙 "+state.customs.length+" / 8":"自作の型紙は8つまで保存できます";
  $("days").value=state.days;
  const onlyLeft=$("onlyLeft").checked;
  const list=$("list");list.innerHTML="";
@@ -203,6 +276,22 @@ function render(){
  const wAll=state.items.reduce((s,i)=>s+i.weight*qty(i),0);
  const wDone=state.items.filter(i=>i.done).reduce((s,i)=>s+i.weight*qty(i),0);
  $("wDone").textContent=fmtW(wDone);$("wAll").textContent=fmtW(wAll);
+ const wb=$("wBreak");wb.innerHTML="";
+ if(wAll>0){
+  const h=document.createElement("h3");h.textContent="重さの内訳";wb.appendChild(h);
+  const byCat=weightByCat(state.items,state.days);
+  for(const cat of CATS){
+   if(!byCat[cat])continue;
+   const row=document.createElement("div");row.className="wrow";
+   const lab=document.createElement("span");lab.textContent=cat;
+   const bar=document.createElement("span");bar.className="wbar";
+   const fill=document.createElement("i");fill.style.width=Math.max(2,Math.round(byCat[cat]/wAll*100))+"%";
+   bar.appendChild(fill);
+   const val=document.createElement("span");val.className="wv";
+   val.textContent=fmtW(byCat[cat])+"（"+Math.round(byCat[cat]/wAll*100)+"%）";
+   row.append(lab,bar,val);wb.appendChild(row);
+  }
+ }
  $("left").textContent=(total-done)+" 点";$("trips").textContent=state.trips+" 回";
  const missing=state.items.filter(i=>i.essential&&!i.done);
  const warn=$("warn");
@@ -220,8 +309,24 @@ $("onlyLeft").addEventListener("change",render);
 $("addForm").addEventListener("submit",e=>{e.preventDefault();
  const name=$("newName").value.trim();if(!name){toast("持ち物の名前を入れてください");$("newName").focus();return}
  const w=Math.min(20000,Math.max(0,Math.round(Number($("newWeight").value)||0)));
- state.items.push({id:uid(),name,cat:$("newCat").value,essential:false,weight:w,perDay:false,done:false});
- $("newName").value="";$("newWeight").value="";save();render();toast(name+"を足しました")});
+ state.items.push({id:uid(),name,cat:$("newCat").value,essential:$("newEssential").checked,weight:w,perDay:$("newPerDay").checked,done:false});
+ $("newName").value="";$("newWeight").value="";$("newEssential").checked=false;$("newPerDay").checked=false;
+ save();render();toast(name+"を足しました")});
+$("saveTpl").onclick=()=>{
+ const name=$("tplName").value.trim();
+ if(!name){toast("型紙の名前を入れてください");$("tplName").focus();return}
+ if(TEMPLATES[name]){toast("「"+name+"」は用意された型紙の名前です。別の名前にしてください");return}
+ if(!state.items.length){toast("持ち物が空なので保存できません");return}
+ const items=state.items.map(i=>({name:i.name,cat:i.cat,essential:i.essential,weight:i.weight,perDay:i.perDay}));
+ const ex=state.customs.findIndex(c=>c.name===name);
+ if(ex>=0){if(!confirm("自作の型紙「"+name+"」をいまの一覧で上書きしますか？"))return;
+  state.customs[ex]={name,items};}
+ else{
+  if(state.customs.length>=8){toast("自作の型紙は8つまでです。どれか消してから保存してください");return}
+  state.customs.push({name,items});
+ }
+ state.template=name;$("tplName").value="";save();render();
+ toast("型紙「"+name+"」を保存しました（"+items.length+"点）")};
 $("uncheck").onclick=()=>{state.items.forEach(i=>i.done=false);save();render();toast("印をすべて外しました")};
 $("copyLeft").onclick=async()=>{
  const left=state.items.filter(i=>!i.done);
