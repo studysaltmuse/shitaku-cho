@@ -75,6 +75,8 @@ h2:first-of-type{margin-top:4px}
 .addOpts label{display:flex;gap:6px;align-items:center;min-height:44px;cursor:pointer}
 .addOpts input[type="checkbox"]{width:22px;height:22px;accent-color:var(--primary)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.modeNote{border:2px dashed var(--mustard);border-radius:10px;padding:10px 12px;text-align:left;background:var(--surface2)}
+.modeNote b{color:var(--mustard)}
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);background:var(--ink);color:var(--bg);padding:.7em 1.2em;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:92vw;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 footer{color:var(--muted);font-size:.88rem;margin-top:28px}
@@ -93,10 +95,14 @@ footer{color:var(--muted);font-size:.88rem;margin-top:28px}
 <input id="tplName" type="text" maxlength="20" placeholder="型紙の名前（例: 実家帰省）" aria-label="保存する型紙の名前">
 <button id="saveTpl" type="button">いまの一覧を型紙に保存</button>
 <span class="note" id="tplNote"></span>
+<button id="exportTpl" type="button">型紙を書き出す</button>
+<button id="importTpl" type="button">型紙を読み込む</button>
+<input id="importFile" type="file" accept="application/json,.json" hidden aria-label="読み込む型紙ファイル">
 </div>
 
 <div class="grid">
 <section class="card stamp" aria-label="支度の進み具合">
+<p class="modeNote" id="modeNote" hidden></p>
 <div class="ring" id="ring"><div class="ring-in"><b id="pct">0%</b><span id="count">0 / 0</span></div></div>
 <div class="days"><label for="days">日数</label><input id="days" type="number" min="1" max="30" step="1" value="1"><span>日ぶん</span></div>
 <dl class="stats">
@@ -114,6 +120,7 @@ footer{color:var(--muted);font-size:.88rem;margin-top:28px}
 <div class="actions" style="justify-content:center">
 <button id="copyLeft" type="button">残りをコピー</button>
 <button id="uncheck" type="button">印を外す</button>
+<button id="skipReturn" type="button" hidden>帰りの確認をやめる</button>
 </div>
 </section>
 
@@ -183,7 +190,7 @@ let seq=0;
 const uid=()=>"i"+(++seq)+"-"+Date.now().toString(36);
 function timingOf(name){return MORNING_NAMES.has(name)?"morning":"eve"}
 function fromTemplate(name){return TEMPLATES[name].map(a=>({id:uid(),name:a[0],cat:a[1],essential:!!a[2],weight:a[3],perDay:!!a[4],timing:timingOf(a[0]),done:false}))}
-let state={template:"旅行",days:1,items:fromTemplate("旅行"),trips:0,lastDone:"",customs:[],limitKg:0,history:[]};
+let state={template:"旅行",days:1,items:fromTemplate("旅行"),trips:0,returns:0,mode:"out",lastDone:"",customs:[],limitKg:0,history:[]};
 let lastDeleted=null;
 /*PURE-START*/
 function normTiming(t,name){return TIMINGS.includes(t)?t:(name?timingOf(name):"any")}
@@ -230,6 +237,19 @@ function sameList(items,src){
  return items.every((i,k)=>{const a=src[k];
   return i.name===a.name&&i.cat===a.cat&&i.essential===!!a.essential&&i.weight===a.weight&&i.perDay===!!a.perDay&&normTiming(i.timing,i.name)===normTiming(a.timing,a.name)});
 }
+function sanitizeMode(v){return v==="return"?"return":"out"}
+function sanitizeCount(v){return Number.isInteger(v)&&v>=0&&v<=100000?v:0}
+function mergeCustoms(existing,imported){
+ const out=existing.map(c=>({name:c.name,items:c.items}));
+ let added=0,updated=0,skipped=0;
+ for(const c of imported){
+  const i=out.findIndex(x=>x.name===c.name);
+  if(i>=0){out[i]=c;updated++}
+  else if(out.length<8){out.push(c);added++}
+  else skipped++;
+ }
+ return{customs:out,added,updated,skipped};
+}
 /*PURE-END*/
 function sourceItems(name){
  if(TEMPLATES[name])return TEMPLATES[name].map(a=>({name:a[0],cat:a[1],essential:!!a[2],weight:a[3],perDay:!!a[4],timing:timingOf(a[0])}));
@@ -240,22 +260,24 @@ function fromSource(name){const src=sourceItems(name);return src?src.map(a=>({id
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(!s||!Array.isArray(s.items)||!s.items.every(validItem)||!Number.isInteger(s.days)||s.days<1||s.days>30||!Number.isInteger(s.trips)||s.trips<0)return;
  const customs=sanitizeCustoms(s.customs);
  const tpl=(TEMPLATES[s.template]||customs.some(c=>c.name===s.template))?s.template:"旅行";
- state={template:tpl,days:s.days,items:s.items.map(i=>({...i,timing:normTiming(i.timing,i.name)})),trips:s.trips,lastDone:typeof s.lastDone==="string"?s.lastDone:"",customs,limitKg:sanitizeLimit(s.limitKg),history:sanitizeHistory(s.history)}}catch(e){}}
+ state={template:tpl,days:s.days,items:s.items.map(i=>({...i,timing:normTiming(i.timing,i.name)})),trips:s.trips,returns:sanitizeCount(s.returns),mode:sanitizeMode(s.mode),lastDone:typeof s.lastDone==="string"?s.lastDone:"",customs,limitKg:sanitizeLimit(s.limitKg),history:sanitizeHistory(s.history)}}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state));return true}catch(e){toast("保存できませんでした。ブラウザの空き容量を確認してください");return false}}
 const $=id=>document.getElementById(id);
 let toastTimer=0;
 function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2600)}
-const qty=it=>it.perDay?state.days:1;
+const qty=it=>it.perDay&&state.mode!=="return"?state.days:1;
 const fmtW=g=>g>=1000?(g/1000).toFixed(g%1000?2:1).replace(/0$/,"")+" kg":g+" g";
 function rankFor(n){let cur=RANKS[0],next=null;for(const r of RANKS){if(n>=r[0])cur=r;else{next=r;break}}return{cur,next}}
 
 function render(){
+ const ae=document.activeElement;
+ const fkey=ae&&ae.dataset?ae.dataset.fkey:null;
  const tpl=$("templates");tpl.innerHTML="";
  const names=[...Object.keys(TEMPLATES),...state.customs.map(c=>c.name)];
  for(const name of names){
   const b=document.createElement("button");b.type="button";
   b.textContent=(TEMPLATES[name]?"":"★ ")+name;
-  b.setAttribute("aria-pressed",String(name===state.template));
+  b.setAttribute("aria-pressed",String(name===state.template));b.dataset.fkey="tpl:"+name;
   b.onclick=()=>{if(name===state.template)return;
    const src=sourceItems(state.template);
    const dirty=state.items.some(i=>i.done)||!src||!sameList(state.items,src);
@@ -264,7 +286,7 @@ function render(){
   tpl.appendChild(b);
   if(!TEMPLATES[name]){
    const d=document.createElement("button");d.type="button";d.className="delTpl";d.textContent="✕";
-   d.setAttribute("aria-label","自作の型紙「"+name+"」を消す");
+   d.setAttribute("aria-label","自作の型紙「"+name+"」を消す");d.dataset.fkey="deltpl:"+name;
    d.onclick=()=>{if(!confirm("自作の型紙「"+name+"」を消しますか？"))return;
     state.customs=state.customs.filter(c=>c.name!==name);
     if(state.template===name)state.template="旅行";
@@ -289,16 +311,17 @@ function render(){
    const row=document.createElement("div");row.className="item"+(it.done?" done":"");
    const label=document.createElement("label");
    const cb=document.createElement("input");cb.type="checkbox";cb.checked=it.done;
-   cb.setAttribute("aria-label",it.name+"を入れた");
+   cb.dataset.fkey="cb:"+it.id;cb.setAttribute("aria-label",it.name+(state.mode==="return"?"を荷物に戻した":"を入れた"));
    cb.onchange=()=>{it.done=cb.checked;save();render()};
    const nm=document.createElement("span");nm.className="name";nm.textContent=it.name+(it.perDay?" ×"+qty(it):"");
    label.append(cb,nm);
    if(it.essential){const tag=document.createElement("span");tag.className="tag";tag.textContent="必需";label.appendChild(tag)}
+   if(state.mode==="return"&&it.perDay){const tag=document.createElement("span");tag.className="tag eve";tag.textContent="使い切り可";label.appendChild(tag)}
    const tm=normTiming(it.timing,it.name);
-   if(tm!=="any"){const tag=document.createElement("span");tag.className="tag "+tm;tag.textContent=TIMING_LABEL[tm];label.appendChild(tag)}
+   if(state.mode!=="return"&&tm!=="any"){const tag=document.createElement("span");tag.className="tag "+tm;tag.textContent=TIMING_LABEL[tm];label.appendChild(tag)}
    const meta=document.createElement("span");meta.className="meta";meta.textContent=fmtW(it.weight*qty(it));
    const del=document.createElement("button");del.type="button";del.className="del";del.textContent="✕";
-   del.setAttribute("aria-label",it.name+"を一覧から外す");
+   del.dataset.fkey="del:"+it.id;del.setAttribute("aria-label",it.name+"を一覧から外す");
    del.onclick=()=>{lastDeleted={item:it,index:state.items.indexOf(it)};state.items=state.items.filter(x=>x.id!==it.id);save();render();toast(it.name+"を外しました（「外した物を戻す」で戻せます）")};
    row.append(label,meta,del);list.appendChild(row);
   }
@@ -332,14 +355,19 @@ function render(){
  $("left").textContent=(total-done)+" 点";$("trips").textContent=state.trips+" 回";
  const missing=state.items.filter(i=>i.essential&&!i.done);
  const warn=$("warn");
- if(total&&done===total){warn.className="warn ok";warn.textContent="全部入りました。行ってらっしゃい。"}
+ if(state.mode==="return"){
+  if(total&&done===total){warn.className="warn ok";warn.textContent="全部荷物に戻りました。置き忘れなしです。"}
+  else if(missing.length){warn.className="warn";warn.textContent="帰りにも必需品が未確認で"+missing.length+"点: "+missing.map(i=>i.name).join("、")}
+  else{warn.className="warn ok";warn.textContent="必需品は戻っています。残りも確認を。"}
+ }
+ else if(total&&done===total){warn.className="warn ok";warn.textContent="全部入りました。行ってらっしゃい。"}
  else if(missing.length){warn.className="warn";warn.textContent="必需品があと"+missing.length+"点: "+missing.map(i=>i.name).join("、")}
  else{warn.className="warn ok";warn.textContent="必需品はそろっています。残りはお好みで。"}
- const ls=limitStatus(wAll,state.limitKg);
+ const ls=state.mode==="return"?{over:0,left:null}:limitStatus(wAll,state.limitKg);
  if(ls.over>0){warn.className="warn";warn.textContent+=" 上限"+state.limitKg+"kgを"+fmtW(ls.over)+"超えています。"}
  else if(state.limitKg){warn.textContent+=" 上限まであと"+fmtW(ls.left)+"。"}
  const morningLeft=state.items.filter(i=>normTiming(i.timing,i.name)==="morning"&&!i.done);
- if(morningLeft.length&&done<total)warn.textContent+=" 当朝に入れる物があと"+morningLeft.length+"点（"+morningLeft.map(i=>i.name).join("、")+"）。";
+ if(state.mode!=="return"&&morningLeft.length&&done<total)warn.textContent+=" 当朝に入れる物があと"+morningLeft.length+"点（"+morningLeft.map(i=>i.name).join("、")+"）。";
  const hist=$("history");hist.innerHTML="";
  if(state.history.length){
   const h=document.createElement("h3");h.textContent="支度の履歴（直近"+Math.min(5,state.history.length)+"回）";hist.appendChild(h);
@@ -351,7 +379,18 @@ function render(){
  $("rank").textContent=cur[1];
  $("rankNext").textContent=next?"次の位「"+next[1]+"」まであと"+(next[0]-state.trips)+"回":"最高位です"+(state.lastDone?"（前回 "+state.lastDone+"）":"");
  $("complete").disabled=!(total&&done===total);
- $("listName").textContent=state.template+"・"+state.days+"日ぶん";
+ $("complete").textContent=state.mode==="return"?"帰りの確認を刻む":"支度完了を刻む";
+ $("skipReturn").hidden=state.mode!=="return";
+ const mn=$("modeNote");
+ if(state.mode==="return"){mn.hidden=false;mn.innerHTML="<b>帰りの確認中</b> — 宿や実家に置き忘れがないか、荷物に戻したものへ印を付けてください。日数ぶんの物は使い切ってかまいません（残り1つ分で数えます）。帰りの確認はこれまで"+state.returns+"回。"}
+ else mn.hidden=true;
+ $("listName").textContent=state.template+"・"+state.days+"日ぶん"+(state.mode==="return"?"・帰りの確認":"");
+ if(fkey){
+  const el=document.querySelector('[data-fkey="'+CSS.escape(fkey)+'"]');
+  if(el)el.focus();
+  else if(fkey.startsWith("cb:")&&onlyLeft)$("onlyLeft").focus();
+  else if(fkey.startsWith("del:"))$("undoDel").focus();
+ }
 }
 $("days").addEventListener("change",e=>{const v=Math.min(30,Math.max(1,Math.round(Number(e.target.value)||1)));state.days=v;save();render()});
 $("onlyLeft").addEventListener("change",render);
@@ -383,13 +422,46 @@ $("saveTpl").onclick=()=>{
 $("uncheck").onclick=()=>{state.items.forEach(i=>i.done=false);save();render();toast("印をすべて外しました")};
 $("copyLeft").onclick=async()=>{
  const left=state.items.filter(i=>!i.done);
- const text=left.length?"【"+state.template+"・残りの持ち物】\n"+left.map(i=>"・"+i.name+(i.perDay?" ×"+qty(i):"")+(i.essential?"（必需）":"")+(normTiming(i.timing,i.name)==="morning"?"（当朝）":"")).join("\n"):"残りの持ち物はありません。";
+ const text=left.length?"【"+state.template+(state.mode==="return"?"・帰りに未確認の持ち物":"・残りの持ち物")+"】\n"+left.map(i=>"・"+i.name+(i.perDay?" ×"+qty(i):"")+(i.essential?"（必需）":"")+(normTiming(i.timing,i.name)==="morning"?"（当朝）":"")).join("\n"):"残りの持ち物はありません。";
  try{await navigator.clipboard.writeText(text);toast("残り"+left.length+"点をコピーしました")}catch(e){toast("コピーできませんでした")}};
-$("complete").onclick=()=>{state.trips++;state.lastDone=localDateStr(new Date());
+$("complete").onclick=()=>{
+ if(state.mode==="return"){
+  state.returns++;state.mode="out";
+  state.items.forEach(i=>i.done=false);save();render();
+  toast("帰りの確認を刻みました（"+state.returns+"回目）。置き忘れなしです");
+  return;
+ }
+ state.trips++;state.lastDone=localDateStr(new Date());
  const wAll=state.items.reduce((s,i)=>s+i.weight*qty(i),0);
  state.history=[{date:state.lastDone,template:state.template,count:state.items.length,weight:wAll},...state.history].slice(0,60);
+ state.mode="return";
  state.items.forEach(i=>i.done=false);save();render();
- toast("支度完了を刻みました（"+state.trips+"回目）。印は次回用に外しました")};
+ toast("支度完了を刻みました（"+state.trips+"回目）。帰りはこの一覧で置き忘れ確認ができます")};
+$("skipReturn").onclick=()=>{state.mode="out";state.items.forEach(i=>i.done=false);save();render();toast("帰りの確認を終えました。次回の支度に使えます")};
+$("exportTpl").onclick=()=>{
+ if(!state.customs.length){toast("書き出せる自作の型紙がまだありません。先に「型紙に保存」してください");return}
+ const data={app:"shitaku-cho",version:1,exportedAt:localDateStr(new Date()),customs:state.customs};
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+ a.download="shitaku-templates.json";a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+ toast("自作の型紙"+state.customs.length+"件を書き出しました")};
+$("importTpl").onclick=()=>$("importFile").click();
+$("importFile").addEventListener("change",async e=>{
+ const f=e.target.files[0];e.target.value="";
+ if(!f)return;
+ try{
+  const data=JSON.parse(await f.text());
+  const raw=Array.isArray(data)?data:(data&&Array.isArray(data.customs)?data.customs:null);
+  if(!raw)throw new Error("format");
+  const imported=sanitizeCustoms(raw);
+  if(!imported.length){toast("読み込める型紙がありませんでした。支度帖で書き出したJSONか確認してください");return}
+  const r=mergeCustoms(state.customs,imported);
+  if(!r.added&&!r.updated){toast("型紙は8つまでで、新しい型紙を入れる空きがありません");return}
+  state.customs=r.customs;save();render();
+  toast("型紙を読み込みました（新規"+r.added+"・上書き"+r.updated+(r.skipped?"・上限で見送り"+r.skipped:"")+"）");
+ }catch(err){toast("読み込めませんでした。JSONファイルか確認してください")}
+});
 $("theme").onclick=()=>{const dark=document.documentElement.dataset.theme!=="dark";
  if(dark)document.documentElement.dataset.theme="dark";else delete document.documentElement.dataset.theme;
  try{localStorage.setItem("shitaku-theme",dark?"dark":"light")}catch(e){}
